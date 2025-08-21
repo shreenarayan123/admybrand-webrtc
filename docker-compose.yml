@@ -1,0 +1,33 @@
+version: "3.9"
+
+services:
+  signaling:
+    build: ./signaling
+    container_name: webrtc-vlm-signaling
+    environment:
+      - PORT=4000
+    ports:
+      - "4000:4000"
+
+  server:
+    build: ./server
+    container_name: webrtc-vlm-infer
+    environment:
+      - PORT=8000
+    ports:
+      - "8000:8000"
+    profiles:
+      - server
+
+  frontend:
+    build: ./frontend
+    container_name: webrtc-vlm-frontend
+    depends_on:
+      - signaling
+    environment:
+      - NODE_ENV=production
+      - MODE=${MODE:-wasm}
+      - SIGNALING_URL=ws://localhost:4000
+      - SERVER_URL=http://localhost:8000
+    ports:
+      - "3000:3000"
