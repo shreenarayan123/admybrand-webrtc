@@ -1,9 +1,9 @@
 'use client';
 
-import { useEffect, useState, useRef } from 'react';
+import { useEffect, useState, useRef, Suspense } from 'react';
 import { useSearchParams } from 'next/navigation';
 
-export default function PublisherPage() {
+function PublisherContent() {
   const searchParams = useSearchParams();
   const room = searchParams.get('room') || 'demo';
   
@@ -42,22 +42,30 @@ export default function PublisherPage() {
     try {
       setError('');
       setCameraPermission('checking');
+      console.log('Requesting camera access...');
       
+      // Try a simpler camera request first
       const mediaStream = await navigator.mediaDevices.getUserMedia({
-        video: { 
-          facingMode: 'environment', // Use back camera by default on mobile
-          width: { ideal: 1280 },
-          height: { ideal: 720 }
-        },
+        video: true,
         audio: true
       });
       
+      console.log('Camera stream obtained:', mediaStream);
       setStream(mediaStream);
       setCameraPermission('granted');
       
       // Display the stream in the video element
       if (videoRef.current) {
+        console.log('Setting video source...');
         videoRef.current.srcObject = mediaStream;
+        
+        // Ensure the video plays
+        videoRef.current.onloadedmetadata = () => {
+          console.log('Video metadata loaded, playing...');
+          videoRef.current?.play().catch(err => {
+            console.error('Error playing video:', err);
+          });
+        };
       }
       
     } catch (err: any) {
@@ -90,7 +98,8 @@ export default function PublisherPage() {
       // Create peer connection
       const peerConnection = new RTCPeerConnection({
         iceServers: [
-          { urls: 'stun:stun.l.google.com:19302' }
+          { urls: 'stun:stun.l.google.com:19302' },
+          { urls: 'stun:stun1.l.google.com:19302' }
         ]
       });
 
@@ -108,24 +117,55 @@ export default function PublisherPage() {
 
       ws.onopen = () => {
         console.log('Connected to signaling server');
-        ws.send(JSON.stringify({ type: 'join', room }));
+        ws.send(JSON.stringify({ 
+          type: 'join', 
+          room,
+          peerType: 'publisher'
+        }));
       };
 
       ws.onmessage = async (event) => {
         const message = JSON.parse(event.data);
+        console.log('Received message:', message.type);
         
         if (message.type === 'joined') {
           setConnectionStatus('connected');
-          console.log(`Joined room: ${message.room}`);
-        } else if (message.type === 'offer') {
-          await peerConnection.setRemoteDescription(new RTCSessionDescription(message));
-          const answer = await peerConnection.createAnswer();
-          await peerConnection.setLocalDescription(answer);
-          ws.send(JSON.stringify({ type: 'answer', sdp: answer.sdp, type_sdp: answer.type }));
+          console.log(`Joined room: ${message.room} as publisher`);
+        } else if (message.type === 'peer-joined') {
+          console.log(`New peer joined: ${message.peerId} (${message.peerType})`);
+          // If a viewer joins, create an offer
+          if (message.peerType === 'viewer') {
+            const offer = await peerConnection.createOffer();
+            await peerConnection.setLocalDescription(offer);
+            ws.send(JSON.stringify({ 
+              type: 'offer', 
+              sdp: offer.sdp,
+              targetId: message.peerId
+            }));
+          }
+        } else if (message.type === 'existing-peers') {
+          console.log('Existing peers:', message.peers);
+          // Create offers for existing viewers
+          for (const peer of message.peers) {
+            if (peer.peerType === 'viewer') {
+              const offer = await peerConnection.createOffer();
+              await peerConnection.setLocalDescription(offer);
+              ws.send(JSON.stringify({ 
+                type: 'offer', 
+                sdp: offer.sdp,
+                targetId: peer.peerId
+              }));
+            }
+          }
         } else if (message.type === 'answer') {
-          await peerConnection.setRemoteDescription(new RTCSessionDescription(message));
+          await peerConnection.setRemoteDescription(new RTCSessionDescription({
+            type: 'answer',
+            sdp: message.sdp
+          }));
+          console.log('Answer received and set');
         } else if (message.type === 'ice-candidate') {
           await peerConnection.addIceCandidate(new RTCIceCandidate(message.candidate));
+          console.log('ICE candidate added');
         }
       };
 
@@ -148,6 +188,11 @@ export default function PublisherPage() {
             candidate: event.candidate
           }));
         }
+      };
+
+      // Handle connection state changes
+      peerConnection.onconnectionstatechange = () => {
+        console.log('Connection state:', peerConnection.connectionState);
       };
 
     } catch (err: any) {
@@ -255,19 +300,44 @@ export default function PublisherPage() {
 
         {cameraPermission === 'granted' && stream && (
           <div>
-            <p>✅ Camera active</p>
+            <p>✅ Camera active - Tracks: {stream.getTracks().length}</p>
             <video 
               ref={videoRef}
               autoPlay 
               playsInline 
               muted
+              controls
               style={{ 
                 width: '100%', 
                 maxWidth: '400px', 
                 border: '2px solid #4CAF50',
-                borderRadius: '8px'
+                borderRadius: '8px',
+                backgroundColor: '#000'
               }}
             />
+            <div style={{ fontSize: '12px', marginTop: '8px', color: '#666' }}>
+              Video tracks: {stream.getVideoTracks().length}, Audio tracks: {stream.getAudioTracks().length}
+            </div>
+          </div>
+        )}
+
+        {cameraPermission === 'granted' && !stream && (
+          <div>
+            <p>⚠️ Camera granted but no stream available</p>
+            <button 
+              onClick={requestCameraAccess}
+              style={{
+                background: '#ff9800',
+                color: 'white',
+                border: 'none',
+                padding: '12px 24px',
+                borderRadius: '4px',
+                cursor: 'pointer',
+                fontSize: '16px'
+              }}
+            >
+              🔄 Retry Camera
+            </button>
           </div>
         )}
       </div>
@@ -335,5 +405,13 @@ export default function PublisherPage() {
         </ol>
       </div>
     </div>
+  );
+}
+
+export default function PublisherPage() {
+  return (
+    <Suspense fallback={<div>Loading...</div>}>
+      <PublisherContent />
+    </Suspense>
   );
 }

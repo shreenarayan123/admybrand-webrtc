@@ -21,6 +21,7 @@ export default function RootLayout({
 <Link href="/">Home</Link>
 <Link href="/publisher">Publisher (Phone)</Link>
 <Link href="/viewer">Viewer (Laptop)</Link>
+<Link href="/test">🧪 Camera Test</Link>
 </nav>
 {children}
 </body>

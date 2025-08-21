@@ -22,7 +22,8 @@ export default function ViewerPage() {
       // Create peer connection
       const peerConnection = new RTCPeerConnection({
         iceServers: [
-          { urls: 'stun:stun.l.google.com:19302' }
+          { urls: 'stun:stun.l.google.com:19302' },
+          { urls: 'stun:stun1.l.google.com:19302' }
         ]
       });
 
@@ -46,29 +47,41 @@ export default function ViewerPage() {
 
       ws.onopen = () => {
         console.log('Connected to signaling server');
-        ws.send(JSON.stringify({ type: 'join', room }));
+        ws.send(JSON.stringify({ 
+          type: 'join', 
+          room,
+          peerType: 'viewer'
+        }));
       };
 
       ws.onmessage = async (event) => {
         const message = JSON.parse(event.data);
+        console.log('Received message:', message.type);
         
         if (message.type === 'joined') {
           setConnectionStatus('connected');
-          console.log(`Joined room: ${message.room}`);
-          
-          // Create offer to start connection
-          const offer = await peerConnection.createOffer();
-          await peerConnection.setLocalDescription(offer);
-          ws.send(JSON.stringify({ type: 'offer', sdp: offer.sdp, type_sdp: offer.type }));
+          console.log(`Joined room: ${message.room} as viewer`);
+        } else if (message.type === 'peer-joined') {
+          console.log(`New peer joined: ${message.peerId} (${message.peerType})`);
+        } else if (message.type === 'existing-peers') {
+          console.log('Existing peers:', message.peers);
         } else if (message.type === 'offer') {
-          await peerConnection.setRemoteDescription(new RTCSessionDescription(message));
+          console.log('Received offer from publisher');
+          await peerConnection.setRemoteDescription(new RTCSessionDescription({
+            type: 'offer',
+            sdp: message.sdp
+          }));
           const answer = await peerConnection.createAnswer();
           await peerConnection.setLocalDescription(answer);
-          ws.send(JSON.stringify({ type: 'answer', sdp: answer.sdp, type_sdp: answer.type }));
-        } else if (message.type === 'answer') {
-          await peerConnection.setRemoteDescription(new RTCSessionDescription(message));
+          ws.send(JSON.stringify({ 
+            type: 'answer', 
+            sdp: answer.sdp,
+            targetId: message.fromPeerId
+          }));
+          console.log('Answer sent');
         } else if (message.type === 'ice-candidate') {
           await peerConnection.addIceCandidate(new RTCIceCandidate(message.candidate));
+          console.log('ICE candidate added');
         }
       };
 
@@ -97,10 +110,11 @@ export default function ViewerPage() {
       peerConnection.onconnectionstatechange = () => {
         console.log('Connection state:', peerConnection.connectionState);
         if (peerConnection.connectionState === 'connected') {
-          setConnectionStatus('connected');
+          console.log('WebRTC connection established!');
         } else if (peerConnection.connectionState === 'disconnected' || 
                    peerConnection.connectionState === 'failed') {
           setConnectionStatus('disconnected');
+          setStream(null);
         }
       };
 
