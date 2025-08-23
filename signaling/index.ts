@@ -1,7 +1,7 @@
 import { WebSocketServer } from 'ws';
 import { WebSocket } from 'ws';
 
-const PORT = Number(process.env.PORT || 4000);
+const PORT = Number(process.env.PORT || 8080);
 const wss = new WebSocketServer({ port: PORT });
 
 // Enhanced room-based signaling for WebRTC
@@ -103,26 +103,31 @@ wss.on('connection', (ws) => {
           }
           break;
           
-        case 'offer':
-          if (currentPeer && msg.targetId) {
-            sendToPeer(currentPeer.room, msg.targetId, {
-              type: 'offer',
-              sdp: msg.sdp,
-              fromPeerId: peerId
-            });
-            console.log(`Offer from ${peerId} to ${msg.targetId}`);
-          } else {
-            // Broadcast offer to all peers in room (for simple 1-to-many)
-            if (currentPeer) {
-              broadcastToRoom(currentPeer.room, {
-                type: 'offer',
-                sdp: msg.sdp,
-                fromPeerId: peerId
-              }, peerId);
-              console.log(`Offer broadcast from ${peerId}`);
-            }
-          }
-          break;
+      case 'offer':
+  if (currentPeer && msg.targetId) {
+    sendToPeer(currentPeer.room, msg.targetId, {
+      type: 'offer',
+      sdp: msg.sdp,
+      fromPeerId: peerId
+    });
+    console.log(`Offer from ${peerId} to ${msg.targetId}`);
+  } else {
+    // Broadcast offer to viewers only
+    if (currentPeer) {
+      const roomPeers = rooms.get(currentPeer.room)!;
+      for (const [id, peer] of roomPeers) {
+        if (id !== peerId && peer.type === 'viewer' && peer.ws.readyState === WebSocket.OPEN) {
+          peer.ws.send(JSON.stringify({
+            type: 'offer',
+            sdp: msg.sdp,
+            fromPeerId: peerId
+          }));
+        }
+      }
+      console.log(`Offer broadcast from ${peerId} to viewers`);
+    }
+  }
+  break;
           
         case 'answer':
           if (currentPeer && msg.targetId) {
